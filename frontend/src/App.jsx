@@ -86,6 +86,8 @@ function App() {
 
   const [showLogin, setShowLogin] = useState(false);
   const [currentUser, setCurrentUser] = useState(null);
+  const [showUserDetails, setShowUserDetails] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
 
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadDescription, setUploadDescription] = useState("");
@@ -108,25 +110,27 @@ function App() {
 
       if (response.ok && Array.isArray(data)) {
         const databaseResources = data.map((resource) => ({
-          id: resource.resource_id,
-          title: resource.title,
-          courseCode: resource.course_code || "",
-          category: resource.category_name || "Study Materials",
+          id: resource._id || resource.id || resource.resource_id,
+          title: resource.title || "Untitled Resource",
+          courseCode: resource.courseCode || resource.course_code || "",
+          category: resource.category || resource.category_name || "Study Materials",
           department: resource.department || "CSE",
           semester: resource.semester || "",
           description: resource.description || "",
-          filePath: resource.file_path || "",
-          originalFileName: resource.original_file_name || "",
-          uploadedBy: resource.uploaded_by || "",
-          likesCount: resource.likes_count || 0,
-          commentsCount: resource.comments_count || 0,
-          createdAt: resource.created_at || ""
+          filePath: resource.filePath || resource.file_path || "",
+          originalFileName: resource.originalFileName || resource.original_file_name || "",
+          uploadedBy:
+            resource.uploadedBy?.name ||
+            resource.uploadedBy ||
+            resource.uploaded_by?.name ||
+            resource.uploaded_by ||
+            "",
+          likesCount: resource.likesCount ?? resource.likes_count ?? 0,
+          commentsCount: resource.commentsCount ?? resource.comments_count ?? 0,
+          createdAt: resource.createdAt || resource.created_at || ""
         }));
 
-        setResourceList([
-          ...databaseResources,
-          ...resources
-        ]);
+        setResourceList([...databaseResources, ...resources]);
       }
     } catch (error) {
       console.error("Failed to load resources:", error);
@@ -202,6 +206,7 @@ function App() {
   const handleLogin = (user) => {
     setCurrentUser(user);
     setShowLogin(false);
+    setShowUserDetails(false);
   };
 
   const handleLogout = () => {
@@ -209,7 +214,15 @@ function App() {
     localStorage.removeItem("user");
     sessionStorage.removeItem("token");
     sessionStorage.removeItem("user");
+
     setCurrentUser(null);
+    setShowLogoutConfirm(false);
+    setShowUserDetails(false);
+
+    setUploadMessage("");
+    setCommentMessage("");
+    setSelectedResource(null);
+    setActivePage("Home");
   };
 
   const handleResourceUpload = async (event) => {
@@ -375,11 +388,12 @@ function App() {
   };
 
   const filteredResources = resourceList.filter((resource) => {
+    const title = (resource.title || "").toLowerCase();
+    const courseCode = (resource.courseCode || "").toLowerCase();
+    const search = searchTerm.toLowerCase();
+
     const matchesSearch =
-      resource.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (resource.courseCode || "")
-        .toLowerCase()
-        .includes(searchTerm.toLowerCase());
+      title.includes(search) || courseCode.includes(search);
 
     const matchesCategory =
       selectedCategory === "All" ||
@@ -424,33 +438,17 @@ function App() {
       clearFilters();
     }
 
-    if (page === "Home") {
-      setTimeout(() => {
-        document.getElementById("home")?.scrollIntoView({
-          behavior: "smooth"
-        });
-      }, 0);
-    }
+    const sectionIds = {
+      Home: "home",
+      Resources: "resources",
+      Saved: "resources",
+      Categories: "categories",
+      About: "about"
+    };
 
-    if (page === "Resources" || page === "Saved") {
+    if (sectionIds[page]) {
       setTimeout(() => {
-        document.getElementById("resources")?.scrollIntoView({
-          behavior: "smooth"
-        });
-      }, 0);
-    }
-
-    if (page === "Categories") {
-      setTimeout(() => {
-        document.getElementById("categories")?.scrollIntoView({
-          behavior: "smooth"
-        });
-      }, 0);
-    }
-
-    if (page === "About") {
-      setTimeout(() => {
-        document.getElementById("about")?.scrollIntoView({
+        document.getElementById(sectionIds[page])?.scrollIntoView({
           behavior: "smooth"
         });
       }, 0);
@@ -538,21 +536,83 @@ function App() {
           </div>
 
           <div className="header-user">
-            <span className="user-icon">👩🏻‍🎓</span>
-
-            <div>
-              <h4>{currentUser ? currentUser.name : "Student"}</h4>
-              <p>
-                {currentUser
-                  ? `ID: ${currentUser.student_id}`
-                  : "Welcome to NoteNest"}
-              </p>
-            </div>
-
             {currentUser ? (
-              <button className="primary-button" onClick={handleLogout}>
-                Logout
-              </button>
+              <div className="user-profile-container">
+                <button
+                  type="button"
+                  className="user-icon"
+                  onClick={() => setShowUserDetails((previous) => !previous)}
+                  aria-label="Open student profile"
+                  aria-expanded={showUserDetails}
+                  title="View Profile"
+                >
+                  👩🏻‍🎓
+                </button>
+
+                {showUserDetails && (
+                  <>
+                    <button
+                      type="button"
+                      className="profile-popup-backdrop"
+                      aria-label="Close profile popup"
+                      onClick={() => setShowUserDetails(false)}
+                    />
+
+                    <div className="user-profile-popup">
+                      <div className="profile-popup-header">
+                        <div className="profile-popup-icon">👩🏻‍🎓</div>
+
+                        <div className="profile-popup-heading">
+                          <h3>{currentUser.name || "Student"}</h3>
+                          <p>Student Account</p>
+                        </div>
+
+                        <button
+                          type="button"
+                          className="profile-popup-close"
+                          onClick={() => setShowUserDetails(false)}
+                          aria-label="Close"
+                        >
+                          ×
+                        </button>
+                      </div>
+
+                      <div className="profile-popup-details">
+                        <div className="profile-detail-item">
+                          <span>Student ID</span>
+                          <p>
+                            {currentUser.student_id ||
+                              currentUser.studentId ||
+                              currentUser.studentID ||
+                              "Not available"}
+                          </p>
+                        </div>
+
+                        <div className="profile-detail-item">
+                          <span>Email Address</span>
+                          <p>{currentUser.email || "Not available"}</p>
+                        </div>
+
+                        <div className="profile-detail-item">
+                          <span>Department</span>
+                          <p>{currentUser.department || "Not available"}</p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="popup-logout-button"
+                        onClick={() => {
+                          setShowUserDetails(false);
+                          setShowLogoutConfirm(true);
+                        }}
+                      >
+                        Logout
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             ) : (
               <button
                 className="primary-button"
@@ -678,15 +738,15 @@ function App() {
           </section>
         )}
 
-        {(activePage === "Resources" || activePage === "Saved" || activePage === "Home") && (
+        {(activePage === "Resources" ||
+          activePage === "Saved" ||
+          activePage === "Home") && (
           <section className="content-section" id="resources">
             <div className="section-title">
               <div>
                 <span className="section-label">STUDY MATERIALS</span>
                 <h2>
-                  {isSavedPage
-                    ? "Your Saved Resources"
-                    : "Explore Resources"}
+                  {isSavedPage ? "Your Saved Resources" : "Explore Resources"}
                 </h2>
                 <p>
                   {isSavedPage
@@ -822,9 +882,7 @@ function App() {
 
             {isSavedPage && (
               <div className="saved-page-intro">
-                <p>
-                  You have saved {filteredResources.length} resources.
-                </p>
+                <p>You have saved {filteredResources.length} resources.</p>
               </div>
             )}
 
@@ -926,7 +984,7 @@ function App() {
 
                     {resource.filePath && (
                       <a
-                        className="details-button download-button"
+                        className="download-button"
                         href={`http://localhost:5000/api/resources/${resource.id}/download`}
                       >
                         Download Resource ↓
@@ -937,9 +995,7 @@ function App() {
               ) : (
                 <div className="no-results">
                   <h3>
-                    {isSavedPage
-                      ? "No Saved Resources Yet"
-                      : "No Resources Found"}
+                    {isSavedPage ? "No Saved Resources Yet" : "No Resources Found"}
                   </h3>
                   <p>
                     {isSavedPage
@@ -1050,7 +1106,7 @@ function App() {
 
             {selectedResource.filePath && (
               <a
-                className="details-button download-button"
+                className="download-button"
                 href={`http://localhost:5000/api/resources/${selectedResource.id}/download`}
               >
                 Download Resource ↓
@@ -1115,9 +1171,7 @@ function App() {
                           </div>
 
                           <div className="comment-body">
-                            <h4>
-                              {comment.user?.name || "Student"}
-                            </h4>
+                            <h4>{comment.user?.name || "Student"}</h4>
                             <p>{comment.text}</p>
                             <small>
                               {comment.createdAt
@@ -1139,6 +1193,42 @@ function App() {
                   Comments are available for uploaded resources.
                 </p>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showLogoutConfirm && (
+        <div
+          className="modal-overlay logout-overlay"
+          onClick={() => setShowLogoutConfirm(false)}
+        >
+          <div
+            className="logout-confirm-box"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="logout-confirm-icon">👋</div>
+
+            <h2>Confirm Logout</h2>
+
+            <p>
+              Are you sure you want to logout from your NoteNest account?
+            </p>
+
+            <div className="logout-confirm-actions">
+              <button
+                className="logout-cancel-button"
+                onClick={() => setShowLogoutConfirm(false)}
+              >
+                Cancel
+              </button>
+
+              <button
+                className="logout-confirm-button"
+                onClick={handleLogout}
+              >
+                Yes, Logout
+              </button>
             </div>
           </div>
         </div>

@@ -4,6 +4,8 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const multer = require('multer');
+const nodemailer = require('nodemailer');
+const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 require('dotenv').config();
@@ -26,6 +28,16 @@ if (!fs.existsSync(uploadDirectory)) {
 }
 
 app.use('/uploads', express.static(uploadDirectory));
+
+const transporter = nodemailer.createTransport({
+    host: 'smtp-relay.brevo.com',
+    port: 587,
+    secure: false,
+    auth: {
+        user: process.env.BREVO_SMTP_USER,
+        pass: process.env.BREVO_SMTP_KEY
+    }
+});
 
 const categories = [
     { category_id: 1, category_name: 'Lecture Notes' },
@@ -76,6 +88,59 @@ const upload = multer({
     limits: {
         fileSize: 20 * 1024 * 1024
     }
+});
+
+const generateOtp = () => {
+    return crypto.randomInt(100000, 1000000).toString();
+};
+
+const hashOtp = (otp) => {
+    return crypto.createHash('sha256').update(otp).digest('hex');
+};
+
+const sendOtpEmail = async (user, otp) => {
+    await transporter.sendMail({
+        from: `"NoteNest" <${process.env.BREVO_SENDER_EMAIL}>`,
+        to: user.email,
+        subject: 'Your NoteNest Login Verification Code',
+        text: `Hello ${user.name},
+
+Your NoteNest login verification code is: ${otp}
+
+This code will expire in 5 minutes.
+
+If you did not try to log in, please ignore this email.
+
+NoteNest Team`,
+        html: `
+            <div style="font-family:Arial,sans-serif;max-width:500px;margin:auto;padding:25px;border:1px solid #e2e8f0;border-radius:12px;">
+                <h2 style="color:#2563eb;">NoteNest</h2>
+                <p>Hello ${user.name},</p>
+                <p>Your login verification code is:</p>
+                <h1 style="letter-spacing:8px;color:#2563eb;text-align:center;">${otp}</h1>
+                <p>This code will expire in <b>5 minutes</b>.</p>
+                <p>If you did not try to log in, please ignore this email.</p>
+                <hr style="border:0;border-top:1px solid #e2e8f0;">
+                <p style="color:#64748b;font-size:12px;">NoteNest Team</p>
+            </div>
+        `
+    });
+};
+
+const createLoginToken = (user) => {
+    return jwt.sign(
+        { user_id: user._id.toString() },
+        process.env.JWT_SECRET,
+        { expiresIn: '1d' }
+    );
+};
+
+const formatUser = (user) => ({
+    user_id: user._id,
+    student_id: user.student_id,
+    name: user.name,
+    email: user.email,
+    department: user.department
 });
 
 const authenticateToken = async (req, res, next) => {
@@ -161,7 +226,7 @@ app.get('/api/resources', async (req, res) => {
     }
 });
 
-app.post('/api/resources/upload', authenticateToken, (req, res, next) => {
+app.post('/api/resources/upload', authenticateToken, (req, res) => {
     upload.single('resourceFile')(req, res, async (error) => {
         if (error) {
             return res.status(400).json({
@@ -376,7 +441,7 @@ app.post('/api/register', async (req, res) => {
 
         res.status(201).json({
             success: true,
-            message: 'Registration successful!',
+            message: 'Registration successful! You can now login with email OTP verification.',
             user_id: user._id
         });
     } catch (error) {
@@ -406,10 +471,12 @@ app.post('/api/login', async (req, res) => {
             });
         }
 
+        const cleanIdentifier = identifier.trim();
+
         const user = await User.findOne({
             $or: [
-                { student_id: identifier.trim() },
-                { email: identifier.trim().toLowerCase() }
+                { student_id: cleanIdentifier },
+                { email: cleanIdentifier.toLowerCase() }
             ]
         });
 
@@ -429,34 +496,288 @@ app.post('/api/login', async (req, res) => {
             });
         }
 
-        const token = jwt.sign(
-            { user_id: user._id.toString() },
+        if (
+            !process.env.BREVO_SMTP_USER ||
+            !process.env.BREVO_SMTP_KEY ||
+            !process.env.BREVO_SENDER_EMAIL ||
+            !process.env.JWT_SECRET
+        ) {
+            return res.status(500).json({
+                success: false,
+                message: 'Brevo SMTP configuration is missing in backend .env'
+            });
+        }
+
+        const otp = generateOtp();
+
+        user.loginOtpHash = hashOtp(otp);
+        user.loginOtpExpires = new Date(Date.now() + 5 * 60 * 1000);
+        user.loginOtpAttempts = 0;
+        user.loginOtpResendAfter = new Date(Date.now() + 60 * 1000);
+
+        await user.save();
+
+        try {
+            await sendOtpEmail(user, otp);
+        } catch (emailError) {
+            user.loginOtpHash = null;
+            user.loginOtpExpires = null;
+            user.loginOtpAttempts = 0;
+            user.loginOtpResendAfter = null;
+            await user.save();
+
+            console.error('OTP email error:', emailError.message);
+
+            return res.status(500).json({
+                success: false,
+                message: 'Could not send OTP email. Please check your Brevo SMTP configuration and verified sender.'
+            });
+        }
+
+        const challengeToken = jwt.sign(
+            {
+                user_id: user._id.toString(),
+                purpose: 'login-otp'
+            },
             process.env.JWT_SECRET,
-            { expiresIn: '1d' }
+            { expiresIn: '5m' }
         );
+
+        res.json({
+            success: true,
+            requiresOtp: true,
+            challengeToken,
+            message: `A verification code has been sent to ${user.email.replace(/^(.{2}).+(@.+)$/, '$1****$2')}`
+        });
+    } catch (error) {
+        console.error('Login error:', error.message);
+
+        res.status(500).json({
+            success: false,
+            message: 'Login failed. Please try again.'
+        });
+    }
+});
+
+app.post('/api/verify-login-otp', async (req, res) => {
+    try {
+        const { challengeToken, otp } = req.body;
+
+        if (!challengeToken || !otp) {
+            return res.status(400).json({
+                success: false,
+                message: 'Verification code is required'
+            });
+        }
+
+        let decoded;
+
+        try {
+            decoded = jwt.verify(challengeToken, process.env.JWT_SECRET);
+        } catch (error) {
+            return res.status(401).json({
+                success: false,
+                message: 'Verification session expired. Please login again.'
+            });
+        }
+
+        if (decoded.purpose !== 'login-otp') {
+            return res.status(401).json({
+                success: false,
+                message: 'Invalid verification session'
+            });
+        }
+
+        const user = await User.findById(decoded.user_id);
+
+        if (!user || !user.loginOtpHash || !user.loginOtpExpires) {
+            return res.status(400).json({
+                success: false,
+                message: 'No active OTP found. Please login again.'
+            });
+        }
+
+        if (user.loginOtpExpires.getTime() < Date.now()) {
+            user.loginOtpHash = null;
+            user.loginOtpExpires = null;
+            user.loginOtpAttempts = 0;
+            user.loginOtpResendAfter = null;
+            await user.save();
+
+            return res.status(400).json({
+                success: false,
+                message: 'OTP has expired. Please login again.'
+            });
+        }
+
+        if (user.loginOtpAttempts >= 5) {
+            user.loginOtpHash = null;
+            user.loginOtpExpires = null;
+            user.loginOtpAttempts = 0;
+            user.loginOtpResendAfter = null;
+            await user.save();
+
+            return res.status(429).json({
+                success: false,
+                message: 'Too many incorrect attempts. Please login again.'
+            });
+        }
+
+        const submittedHash = hashOtp(String(otp).trim());
+
+        if (submittedHash !== user.loginOtpHash) {
+            user.loginOtpAttempts += 1;
+            await user.save();
+
+            return res.status(400).json({
+                success: false,
+                message: `Incorrect OTP. ${5 - user.loginOtpAttempts} attempts remaining.`
+            });
+        }
+
+        user.loginOtpHash = null;
+        user.loginOtpExpires = null;
+        user.loginOtpAttempts = 0;
+        user.loginOtpResendAfter = null;
+
+        user.lastLoginAt = new Date();
+        user.loginHistory.push({
+            loginAt: new Date()
+        });
+
+        if (user.loginHistory.length > 10) {
+            user.loginHistory = user.loginHistory.slice(-10);
+        }
+
+        await user.save();
+
+        const token = createLoginToken(user);
 
         res.json({
             success: true,
             message: 'Login successful!',
             token,
-            user: {
-                user_id: user._id,
-                student_id: user.student_id,
-                name: user.name,
-                email: user.email,
-                department: user.department
-            }
+            user: formatUser(user),
+            lastLoginAt: user.lastLoginAt
         });
     } catch (error) {
+        console.error('OTP verification error:', error.message);
+
         res.status(500).json({
             success: false,
-            message: 'Login failed',
-            error: error.message
+            message: 'OTP verification failed. Please try again.'
         });
     }
 });
 
+app.post('/api/resend-login-otp', async (req, res) => {
+    try {
+        const { challengeToken } = req.body;
+
+        if (!challengeToken) {
+            return res.status(400).json({
+                success: false,
+                message: 'Verification session is missing'
+            });
+        }
+
+        let decoded;
+
+        try {
+            decoded = jwt.verify(challengeToken, process.env.JWT_SECRET);
+        } catch (error) {
+            return res.status(401).json({
+                success: false,
+                message: 'Verification session expired. Please login again.'
+            });
+        }
+
+        if (decoded.purpose !== 'login-otp') {
+            return res.status(401).json({
+                success: false,
+                message: 'Invalid verification session'
+            });
+        }
+
+        const user = await User.findById(decoded.user_id);
+
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: 'User not found'
+            });
+        }
+
+        if (!user.loginOtpHash || !user.loginOtpExpires) {
+            return res.status(400).json({
+                success: false,
+                message: 'No active OTP request. Please login again.'
+            });
+        }
+
+        if (user.loginOtpResendAfter && user.loginOtpResendAfter.getTime() > Date.now()) {
+            const remainingSeconds = Math.ceil(
+                (user.loginOtpResendAfter.getTime() - Date.now()) / 1000
+            );
+
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${remainingSeconds} seconds before requesting another OTP.`
+            });
+        }
+
+        const otp = generateOtp();
+
+        user.loginOtpHash = hashOtp(otp);
+        user.loginOtpExpires = new Date(Date.now() + 5 * 60 * 1000);
+        user.loginOtpAttempts = 0;
+        user.loginOtpResendAfter = new Date(Date.now() + 60 * 1000);
+
+        await user.save();
+
+        try {
+            await sendOtpEmail(user, otp);
+        } catch (emailError) {
+            user.loginOtpHash = null;
+            user.loginOtpExpires = null;
+            user.loginOtpAttempts = 0;
+            user.loginOtpResendAfter = null;
+            await user.save();
+
+            console.error('Resend email error:', emailError.message);
+
+            return res.status(500).json({
+                success: false,
+                message: 'Could not resend OTP. Please check your Brevo settings.'
+            });
+        }
+
+        res.json({
+            success: true,
+            message: 'A new OTP has been sent to your email.'
+        });
+    } catch (error) {
+        console.error('Resend OTP error:', error.message);
+
+        res.status(500).json({
+            success: false,
+            message: 'Could not resend OTP'
+        });
+    }
+});
+
+app.get('/api/auth/activity', authenticateToken, (req, res) => {
+    res.json({
+        success: true,
+        user: formatUser(req.user),
+        lastLoginAt: req.user.lastLoginAt,
+        loginHistory: req.user.loginHistory || []
+    });
+});
+
 app.use((error, req, res, next) => {
+    console.error('Server error:', error.message);
+
     res.status(500).json({
         success: false,
         message: error.message || 'Something went wrong'
@@ -466,11 +787,24 @@ app.use((error, req, res, next) => {
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
-    await connectDB();
+    try {
+        await connectDB();
 
-    app.listen(PORT, () => {
-        console.log(`Server running on port ${PORT}`);
-    });
+        app.listen(PORT, () => {
+            console.log(`Server running on port ${PORT}`);
+
+            transporter.verify()
+                .then(() => {
+                    console.log('Brevo SMTP connection is ready!');
+                })
+                .catch((error) => {
+                    console.error('Brevo SMTP connection failed:', error.message);
+                });
+        });
+    } catch (error) {
+        console.error('Server startup failed:', error.message);
+        process.exit(1);
+    }
 };
 
 startServer();

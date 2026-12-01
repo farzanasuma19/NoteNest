@@ -5,12 +5,18 @@ import "./StudentLogin.css";
 function StudentLogin({ onClose, onLogin }) {
   const [showPassword, setShowPassword] = useState(false);
   const [isRegister, setIsRegister] = useState(false);
+  const [otpMode, setOtpMode] = useState(false);
+
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [studentId, setStudentId] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [department, setDepartment] = useState("CSE");
+
+  const [otp, setOtp] = useState("");
+  const [challengeToken, setChallengeToken] = useState("");
+
   const [rememberMe, setRememberMe] = useState(false);
   const [message, setMessage] = useState("");
   const [messageType, setMessageType] = useState("");
@@ -41,15 +47,81 @@ function StudentLogin({ onClose, onLogin }) {
       const data = await response.json();
 
       if (!response.ok) {
-        showMessage(data.message || "Login failed", "error");
+        showMessage(data.message || "Login failed.", "error");
+        return;
+      }
+
+      if (!data.requiresOtp || !data.challengeToken) {
+        showMessage(
+          "OTP verification could not be started. Please try again.",
+          "error"
+        );
+        return;
+      }
+
+      setChallengeToken(data.challengeToken);
+      setOtp("");
+      setOtpMode(true);
+      showMessage(
+        data.message || "A verification code has been sent to your email.",
+        "success"
+      );
+    } catch (error) {
+      showMessage("Cannot connect to server. Please try again.", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+
+    if (otp.length !== 6) {
+      showMessage("Please enter the 6-digit OTP.", "error");
+      return;
+    }
+
+    setLoading(true);
+    setMessage("");
+
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/verify-login-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            challengeToken,
+            otp
+          })
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        showMessage(data.message || "Invalid OTP. Please try again.", "error");
+        return;
+      }
+
+      if (!data.token || !data.user) {
+        showMessage("Login verification failed. Please try again.", "error");
         return;
       }
 
       const storage = rememberMe ? localStorage : sessionStorage;
 
+      const otherStorage = rememberMe ? sessionStorage : localStorage;
+      otherStorage.removeItem("token");
+      otherStorage.removeItem("user");
+
       storage.setItem("token", data.token);
       storage.setItem("user", JSON.stringify(data.user));
 
+      setChallengeToken("");
+      setOtp("");
       showMessage("Login successful!", "success");
 
       if (onLogin) {
@@ -61,6 +133,45 @@ function StudentLogin({ onClose, onLogin }) {
           onClose();
         }
       }, 800);
+    } catch (error) {
+      showMessage("Cannot connect to server. Please try again.", "error");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (!challengeToken) {
+      showMessage("Please login again to request a new OTP.", "error");
+      return;
+    }
+
+    setLoading(true);
+    setMessage("");
+
+    try {
+      const response = await fetch(
+        "http://localhost:5000/api/resend-login-otp",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            challengeToken
+          })
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        showMessage(data.message || "Could not resend OTP.", "error");
+        return;
+      }
+
+      setOtp("");
+      showMessage(data.message || "A new OTP has been sent to your email.", "success");
     } catch (error) {
       showMessage("Cannot connect to server. Please try again.", "error");
     } finally {
@@ -91,7 +202,7 @@ function StudentLogin({ onClose, onLogin }) {
       const data = await response.json();
 
       if (!response.ok) {
-        showMessage(data.message || "Registration failed", "error");
+        showMessage(data.message || "Registration failed.", "error");
         return;
       }
 
@@ -111,10 +222,22 @@ function StudentLogin({ onClose, onLogin }) {
     }
   };
 
+  const handleBackToLogin = () => {
+    setOtpMode(false);
+    setOtp("");
+    setChallengeToken("");
+    setMessage("");
+    setMessageType("");
+  };
+
   return (
     <div className="login-page">
       <div className="login-container">
-        <button className="login-close" onClick={onClose}>
+        <button
+          className="login-close"
+          type="button"
+          onClick={onClose}
+        >
           ×
         </button>
 
@@ -123,9 +246,18 @@ function StudentLogin({ onClose, onLogin }) {
         </div>
 
         <div className="login-heading">
-          <h2>{isRegister ? "Create Account" : "Student Login"}</h2>
+          <h2>
+            {otpMode
+              ? "Email Verification"
+              : isRegister
+              ? "Create Account"
+              : "Student Login"}
+          </h2>
+
           <p>
-            {isRegister
+            {otpMode
+              ? "Enter the 6-digit verification code sent to your registered email."
+              : isRegister
               ? "Create your student account to get started."
               : "Welcome back! Please login to your account."}
           </p>
@@ -137,7 +269,59 @@ function StudentLogin({ onClose, onLogin }) {
           </div>
         )}
 
-        {isRegister ? (
+        {otpMode ? (
+          <form onSubmit={handleVerifyOtp}>
+            <div className="login-input-group">
+              <label>Verification Code</label>
+
+              <input
+                type="text"
+                placeholder="Enter 6-digit OTP"
+                value={otp}
+                onChange={(e) =>
+                  setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                }
+                inputMode="numeric"
+                maxLength="6"
+                autoComplete="one-time-code"
+                required
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="login-submit"
+              disabled={loading || otp.length !== 6}
+            >
+              {loading ? "Verifying..." : "Verify OTP"}
+            </button>
+
+            <p className="login-register">
+              Didn't receive the code?{" "}
+              <a
+                href="#resend"
+                onClick={(e) => {
+                  e.preventDefault();
+                  if (!loading) handleResendOtp();
+                }}
+              >
+                Resend OTP
+              </a>
+            </p>
+
+            <p className="login-register">
+              <a
+                href="#back"
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleBackToLogin();
+                }}
+              >
+                Back to Login
+              </a>
+            </p>
+          </form>
+        ) : isRegister ? (
           <form onSubmit={handleRegister}>
             <div className="login-input-group">
               <label>Student ID</label>
@@ -276,33 +460,37 @@ function StudentLogin({ onClose, onLogin }) {
               className="login-submit"
               disabled={loading}
             >
-              {loading ? "Logging in..." : "Login"}
+              {loading ? "Sending OTP..." : "Login"}
             </button>
           </form>
         )}
 
-        <div className="login-divider">
-          <span>OR</span>
-        </div>
+        {!otpMode && (
+          <>
+            <div className="login-divider">
+              <span>OR</span>
+            </div>
 
-        <p className="login-register">
-          {isRegister
-            ? "Already have an account? "
-            : "Don't have an account? "}
+            <p className="login-register">
+              {isRegister
+                ? "Already have an account? "
+                : "Don't have an account? "}
 
-          <a
-            href="#register"
-            onClick={(e) => {
-              e.preventDefault();
-              setIsRegister(!isRegister);
-              setMessage("");
-              setPassword("");
-              setShowPassword(false);
-            }}
-          >
-            {isRegister ? "Login" : "Create Account"}
-          </a>
-        </p>
+              <a
+                href="#register"
+                onClick={(e) => {
+                  e.preventDefault();
+                  setIsRegister(!isRegister);
+                  setMessage("");
+                  setPassword("");
+                  setShowPassword(false);
+                }}
+              >
+                {isRegister ? "Login" : "Create Account"}
+              </a>
+            </p>
+          </>
+        )}
 
         <p className="login-footer">
           © 2026 NoteNest. All rights reserved.
