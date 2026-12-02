@@ -1,6 +1,8 @@
-
+```jsx
 import { useState } from "react";
 import "./StudentLogin.css";
+
+const API_URL = "https://notenest-ecnx.onrender.com";
 
 function StudentLogin({ onClose, onLogin }) {
   const [showPassword, setShowPassword] = useState(false);
@@ -33,7 +35,7 @@ function StudentLogin({ onClose, onLogin }) {
     setMessage("");
 
     try {
-      const response = await fetch("http://localhost:5000/api/login", {
+      const response = await fetch(`${API_URL}/api/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
@@ -62,6 +64,7 @@ function StudentLogin({ onClose, onLogin }) {
       setChallengeToken(data.challengeToken);
       setOtp("");
       setOtpMode(true);
+
       showMessage(
         data.message || "A verification code has been sent to your email.",
         "success"
@@ -86,7 +89,7 @@ function StudentLogin({ onClose, onLogin }) {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/verify-login-otp",
+        `${API_URL}/api/verify-login-otp`,
         {
           method: "POST",
           headers: {
@@ -112,8 +115,8 @@ function StudentLogin({ onClose, onLogin }) {
       }
 
       const storage = rememberMe ? localStorage : sessionStorage;
-
       const otherStorage = rememberMe ? sessionStorage : localStorage;
+
       otherStorage.removeItem("token");
       otherStorage.removeItem("user");
 
@@ -122,6 +125,7 @@ function StudentLogin({ onClose, onLogin }) {
 
       setChallengeToken("");
       setOtp("");
+
       showMessage("Login successful!", "success");
 
       if (onLogin) {
@@ -151,7 +155,7 @@ function StudentLogin({ onClose, onLogin }) {
 
     try {
       const response = await fetch(
-        "http://localhost:5000/api/resend-login-otp",
+        `${API_URL}/api/resend-login-otp`,
         {
           method: "POST",
           headers: {
@@ -171,7 +175,11 @@ function StudentLogin({ onClose, onLogin }) {
       }
 
       setOtp("");
-      showMessage(data.message || "A new OTP has been sent to your email.", "success");
+
+      showMessage(
+        data.message || "A new OTP has been sent to your email.",
+        "success"
+      );
     } catch (error) {
       showMessage("Cannot connect to server. Please try again.", "error");
     } finally {
@@ -185,7 +193,7 @@ function StudentLogin({ onClose, onLogin }) {
     setMessage("");
 
     try {
-      const response = await fetch("http://localhost:5000/api/register", {
+      const response = await fetch(`${API_URL}/api/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
@@ -447,57 +455,4 @@ function StudentLogin({ onClose, onLogin }) {
                   e.preventDefault();
                   showMessage(
                     "Password reset is not available yet.",
-                    "error"
-                  );
-                }}
-              >
-                Forgot Password?
-              </a>
-            </div>
-
-            <button
-              type="submit"
-              className="login-submit"
-              disabled={loading}
-            >
-              {loading ? "Sending OTP..." : "Login"}
-            </button>
-          </form>
-        )}
-
-        {!otpMode && (
-          <>
-            <div className="login-divider">
-              <span>OR</span>
-            </div>
-
-            <p className="login-register">
-              {isRegister
-                ? "Already have an account? "
-                : "Don't have an account? "}
-
-              <a
-                href="#register"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setIsRegister(!isRegister);
-                  setMessage("");
-                  setPassword("");
-                  setShowPassword(false);
-                }}
-              >
-                {isRegister ? "Login" : "Create Account"}
-              </a>
-            </p>
-          </>
-        )}
-
-        <p className="login-footer">
-          © 2026 NoteNest. All rights reserved.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-export default StudentLogin;
+                    "
