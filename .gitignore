@@ -14,11 +14,13 @@ dist-ssr/
 backend/.env
 frontend/.env
 
+# Uploaded resource files
+backend/uploads/
+
 # Logs
 logs/
 *.log
 npm-debug.log*
-yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 

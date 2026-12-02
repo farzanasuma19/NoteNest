@@ -8,7 +8,10 @@ const nodemailer = require('nodemailer');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
-require('dotenv').config();
+
+require('dotenv').config({
+    path: path.join(__dirname, '.env')
+});
 
 const connectDB = require('./config/db');
 
